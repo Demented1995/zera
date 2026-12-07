@@ -914,7 +914,7 @@ export function validateCustomerConfig(input: {
         }
         next.push({
           type: cut.type as never,
-          qty: cut.qty,
+          qty: cut.type === "custom" ? (cut.qty > 0 ? 1 : 0) : cut.qty,
           diameterMm: null,
           widthMm: null,
           heightMm: null,

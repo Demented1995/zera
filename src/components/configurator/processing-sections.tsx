@@ -76,7 +76,13 @@ export function ProcessingSections({
       : null;
   const frameOutline =
     widthMm != null && heightMm != null
-      ? frameLengthM(widthMm, heightMm, shapeIsRectangular, shapeId)
+      ? frameLengthM(
+          widthMm,
+          heightMm,
+          shapeIsRectangular,
+          shapeId,
+          processing.frameType,
+        )
       : null;
 
   const show = (part: ProcessingPart) => !only || only === part;
@@ -576,9 +582,11 @@ export function ProcessingSections({
               value={cutout.type}
               onChange={(event) => {
                 const cutouts = [...processing.cutouts];
+                const type = event.target.value as CutoutTypeId;
                 cutouts[index] = {
                   ...cutout,
-                  type: event.target.value as CutoutTypeId,
+                  type,
+                  qty: type === "custom" ? 1 : cutout.qty,
                 };
                 patch({ cutouts });
               }}
@@ -589,19 +597,25 @@ export function ProcessingSections({
                 </option>
               ))}
             </select>
-            <Input
-              inputMode="numeric"
-              value={String(cutout.qty)}
-              onChange={(event) => {
-                const cutouts = [...processing.cutouts];
-                cutouts[index] = {
-                  ...cutout,
-                  qty: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-                };
-                patch({ cutouts });
-              }}
-              placeholder="Qty"
-            />
+            {cutout.type === "custom" ? (
+              <div className="flex h-9 items-center rounded-lg border border-input px-2.5 text-sm text-muted-foreground">
+                Inclus
+              </div>
+            ) : (
+              <Input
+                inputMode="numeric"
+                value={String(cutout.qty)}
+                onChange={(event) => {
+                  const cutouts = [...processing.cutouts];
+                  cutouts[index] = {
+                    ...cutout,
+                    qty: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  };
+                  patch({ cutouts });
+                }}
+                placeholder="Qty"
+              />
+            )}
             <Input
               inputMode="decimal"
               value={cutout.diameterMm === null ? "" : String(cutout.diameterMm)}

@@ -300,6 +300,7 @@ export function frameLengthM(
   heightMm: number,
   shapeIsRectangular: boolean,
   shapeId?: string,
+  frameTypeId?: string,
 ): { meters: number; note: string } | null {
   if (shapeId === "round") {
     if (!(widthMm > 0)) {
@@ -308,6 +309,15 @@ export function frameLengthM(
     return {
       meters: roundMoney((widthMm * ROUND_LED_PI) / 1000),
       note: "Lungime = diametru × 3,14.",
+    };
+  }
+  if (shapeId === "rounded-rect" && frameTypeId === "aluminium-special") {
+    if (!(widthMm > 0) || !(heightMm > 0)) {
+      return null;
+    }
+    return {
+      meters: (2 * (widthMm + heightMm)) / 1000,
+      note: "Lungime = perimetrul oglinzii.",
     };
   }
   const perimeter = mirrorPerimeterM(widthMm, heightMm, shapeIsRectangular);
@@ -526,7 +536,13 @@ export function buildProcessingDetailedComponents(options: {
   // --- Frames ---
   if (processing.frameType !== "none") {
     const frame = FRAME_TYPES.find((item) => item.id === processing.frameType)!;
-    const outline = frameLengthM(widthMm, heightMm, shapeIsRectangular, shapeId);
+    const outline = frameLengthM(
+      widthMm,
+      heightMm,
+      shapeIsRectangular,
+      shapeId,
+      processing.frameType,
+    );
     let qty = processing.frameConsumptionQty;
     let note = "Consum scris în metri.";
 
@@ -575,7 +591,8 @@ export function buildProcessingDetailedComponents(options: {
 
   // --- Cutouts ---
   processing.cutouts.forEach((cutout, index) => {
-    if (cutout.qty <= 0) {
+    const quantity = cutout.type === "custom" ? (cutout.qty > 0 ? 1 : 0) : cutout.qty;
+    if (quantity <= 0) {
       return;
     }
     const meta = CUTOUT_TYPES.find((item) => item.id === cutout.type)!;
@@ -590,7 +607,7 @@ export function buildProcessingDetailedComponents(options: {
       key: `cutout-${index}-${cutout.type}`,
       label: `${meta.label}${dims.length ? ` (${dims.join(", ")})` : ""}`,
       seedKey: meta.materialSeedKey,
-      quantity: cutout.qty,
+      quantity,
       unit: "bucată",
       group: "cutout",
       required: true,

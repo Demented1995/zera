@@ -127,6 +127,31 @@ describe("buildProcessingDetailedComponents", () => {
     );
   });
 
+  it("bills the special aluminium frame on the rounded-rectangle perimeter", () => {
+    const processing = defaultProcessingConfig();
+    processing.frameType = "aluminium-special";
+    processing.frameConsumptionQty = 0;
+    const built = buildProcessingDetailedComponents({
+      processing,
+      shapeIsRectangular: false,
+      shapeId: "rounded-rect",
+      widthMm: 600,
+      heightMm: 1000,
+      glassAreaM2: null,
+    });
+    const frame = built.detailedComponents.find((line) =>
+      line.key.startsWith("frame-"),
+    );
+    assert.equal(frame?.quantity, 3.2);
+    assert.equal(frame?.unit, "metru");
+    assert.equal(frame?.note, "Lungime = perimetrul oglinzii.");
+    assert.equal(frame?.seedKey, "rama-aluminiu-speciala");
+    assert.equal(
+      built.blockers.some((item) => item.includes("metri")),
+      false,
+    );
+  });
+
   it("keeps an explicit frame consumption and asks for meters on a special shape", () => {
     const processing = defaultProcessingConfig();
     processing.frameType = "aluminium-special";
@@ -153,5 +178,37 @@ describe("buildProcessingDetailedComponents", () => {
       glassAreaM2: null,
     });
     assert.ok(missing.blockers.some((item) => item.includes("metri")));
+  });
+
+  it("bills a custom cutout once, whether or not a larger quantity was typed", () => {
+    const processing = defaultProcessingConfig();
+    processing.cutouts = [
+      {
+        type: "custom",
+        qty: 4,
+        diameterMm: null,
+        widthMm: null,
+        heightMm: null,
+      },
+      {
+        type: "hole-le-50",
+        qty: 3,
+        diameterMm: 40,
+        widthMm: null,
+        heightMm: null,
+      },
+    ];
+    const built = buildProcessingDetailedComponents({
+      processing,
+      shapeIsRectangular: true,
+      widthMm: 600,
+      heightMm: 1000,
+      glassAreaM2: null,
+    });
+    const custom = built.detailedComponents.find((line) => line.key.includes("custom"));
+    const hole = built.detailedComponents.find((line) => line.key.includes("hole-le-50"));
+    assert.equal(custom?.quantity, 1);
+    assert.equal(custom?.label, "Decupaj personalizat");
+    assert.equal(hole?.quantity, 3);
   });
 });

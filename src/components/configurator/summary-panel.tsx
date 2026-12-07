@@ -39,6 +39,7 @@ export function SummaryPanel({
           quote.heightMm,
           quote.shape.engineShape === "RECTANGLE",
           quote.shape.id,
+          quote.processing.frameType,
         )
       : null;
   const status = validationMessage

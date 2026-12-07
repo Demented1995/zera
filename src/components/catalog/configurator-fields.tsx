@@ -315,27 +315,47 @@ function ControlField({
       {control.lines.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t(locale, "noOptions")}</p>
       ) : (
-        control.lines.map((line) => (
-          <label key={line.type} className="flex items-center justify-between gap-3 text-sm">
-            <span>{line.label}</span>
-            <Input
-              type="number"
-              min={0}
-              step={1}
-              className="h-9 w-24"
-              value={line.qty}
-              onChange={(event) => {
-                const qty = Number(event.target.value);
-                const lines = control.lines.map((item) =>
-                  item.type === line.type
-                    ? { type: item.type, qty: Number.isFinite(qty) ? qty : 0 }
-                    : { type: item.type, qty: item.qty },
-                );
-                onPatch({ field: "cutouts", value: lines.filter((item) => item.qty > 0) });
-              }}
-            />
-          </label>
-        ))
+        control.lines.map((line) =>
+          line.type === "custom" ? (
+            <label key={line.type} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-foreground"
+                checked={line.qty > 0}
+                onChange={(event) => {
+                  const qty = event.target.checked ? 1 : 0;
+                  const lines = control.lines.map((item) =>
+                    item.type === line.type
+                      ? { type: item.type, qty }
+                      : { type: item.type, qty: item.qty },
+                  );
+                  onPatch({ field: "cutouts", value: lines.filter((item) => item.qty > 0) });
+                }}
+              />
+              {line.label}
+            </label>
+          ) : (
+            <label key={line.type} className="flex items-center justify-between gap-3 text-sm">
+              <span>{line.label}</span>
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                className="h-9 w-24"
+                value={line.qty}
+                onChange={(event) => {
+                  const qty = Number(event.target.value);
+                  const lines = control.lines.map((item) =>
+                    item.type === line.type
+                      ? { type: item.type, qty: Number.isFinite(qty) ? qty : 0 }
+                      : { type: item.type, qty: item.qty },
+                  );
+                  onPatch({ field: "cutouts", value: lines.filter((item) => item.qty > 0) });
+                }}
+              />
+            </label>
+          ),
+        )
       )}
     </fieldset>
   );

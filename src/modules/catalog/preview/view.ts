@@ -671,7 +671,11 @@ function pushProcessingControls(
       mode: "FIXED",
       label: "Decupaje",
       valueLabel: config.processing.cutouts
-        .map((item) => `${labelOf(CUTOUT_TYPES, item.type)} × ${item.qty}`)
+        .map((item) =>
+          item.type === "custom"
+            ? labelOf(CUTOUT_TYPES, item.type)
+            : `${labelOf(CUTOUT_TYPES, item.type)} × ${item.qty}`,
+        )
         .join(", "),
     });
   } else if (cutoutMode === "EDITABLE") {
