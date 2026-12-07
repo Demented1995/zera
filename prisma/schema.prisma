@@ -499,12 +499,18 @@ enum OrderStatus {
   CLOSED_SUCCESS
   FAKE
   BRAK
+  WAITING
+  SUCCESS_BALANCE
+  REFUSED
 }
 
 enum MirrorStatus {
   WAITING
   TO_START
   ORDERED
+  PREPARATION
+  SPEC_SENT
+  ASSEMBLY_QUEUE
   SENT_TO_SANDBLAST
   ASSEMBLED
   CLOSED_SUCCESS
@@ -516,16 +522,31 @@ enum MirrorStatus {
 /// Linking customerId does not copy or rewrite those fields.
 model CustomerOrder {
   id              String       @id @default(cuid())
-  /// Human-readable unique number, e.g. CMD-2026-0001
+  /// Human-readable unique number, e.g. ZR-01. Grows with each placed order.
   number          String       @unique
   status          OrderStatus  @default(NEW)
   /// Status of the single mirror when the order has no separate lines yet.
   mirrorStatus    MirrorStatus @default(WAITING)
-  customerName    String
-  customerPhone   String
+  customerName      String
+  customerPhone     String
   /// Digits used only for search. Not a registry record.
-  phoneKey        String
-  deliveryAddress String
+  phoneKey          String
+  deliveryAddress   String
+  /// Snapshot of a staff-created order. Not a customer-registry record.
+  customerCompany    String       @default("")
+  customerPhoneExtra String       @default("")
+  customerEmail      String       @default("")
+  customerKind       CustomerKind @default(INDIVIDUAL)
+  productionDays     Int          @default(10)
+  discountNote       String       @default("")
+  advanceMethod      String       @default("")
+  /// Staff-entered remainder. Null means retail minus advance.
+  balanceAmount      Decimal?     @db.Decimal(12, 2)
+  balanceMethod      String       @default("")
+  leadSource         String       @default("")
+  interests          String       @default("")
+  wishes             String       @default("")
+  comment            String       @default("")
   customerId      String?
   customer        Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   mirrorModelId   String?
@@ -578,6 +599,22 @@ model CustomerOrderLine {
   mirrorStatus  MirrorStatus  @default(WAITING)
   /// Touch placement and sandblast measures chosen on this mirror. Not part of the price.
   placementJson Json?
+  /// configured | stoc | mirror | glass | hollywood | other
+  itemType          String   @default("configured")
+  counterparties    String[] @default([])
+  collector         String   @default("")
+  handover          String   @default("")
+  packaging         String   @default("")
+  heightMm          Int?
+  widthMm           Int?
+  priceProduct      Decimal? @db.Decimal(12, 2)
+  priceInstallation Decimal? @db.Decimal(12, 2)
+  priceClimbing     Decimal? @db.Decimal(12, 2)
+  priceOther        Decimal? @db.Decimal(12, 2)
+  itemComment       String   @default("")
+  installComment    String   @default("")
+  configuratorLink  String   @default("")
+  specJson          Json?
 
   @@index([orderId, sortOrder])
 }
@@ -589,7 +626,7 @@ model ConfiguratorLayout {
   updatedAt DateTime @updatedAt
 }
 
-/// Last issued suffix for CFG, OFT, MOD, CLT and CMD numbers.
+/// Last issued suffix for CFG, OFT, MOD, CLT and ZR numbers.
 /// Allocation is serialized so two requests cannot receive the same code.
 model NumberSequence {
   name String @id

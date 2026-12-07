@@ -69,7 +69,13 @@ export function AdminShell({ user, unopenedRequests = 0, children }: AdminShellP
           }}
         />
         <main className="flex-1 px-4 py-6 md:px-6 md:py-8">
-          <div className={pathname === "/admin/comenzi" ? "w-full" : "mx-auto w-full max-w-6xl"}>
+          <div
+            className={
+              pathname === "/admin" || pathname.startsWith("/admin/comenzi")
+                ? "w-full"
+                : "mx-auto w-full max-w-6xl"
+            }
+          >
             {children}
           </div>
         </main>

@@ -1,21 +1,26 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { PageHeader } from "@/components/admin/page-header";
-import { AddOrderMirror } from "@/components/orders/add-order-mirror";
-import { MirrorStatusSelect } from "@/components/orders/mirror-status-select";
-import { DeleteOrderButton } from "@/components/orders/delete-order-button";
-import { OrderManage } from "@/components/orders/order-manage";
-import { Badge } from "@/components/ui/badge";
+import {
+  OrderWindow,
+  type OrderWindowLine,
+  type ProductionDraft,
+} from "@/components/admin/order-window";
 import { requireStaffSession } from "@/lib/auth/guards";
+import {
+  HANDOVER_METHODS,
+  isProductType,
+  ORDER_COLLECTORS,
+  ORDER_COUNTERPARTIES,
+  readCustomName,
+  readSpec,
+  type ProductType,
+} from "@/modules/orders/order-products";
 import { canManageOrders } from "@/modules/orders/permissions";
 import { getOrder, listOrderModelChoices, readOrderSummary } from "@/modules/orders/queries";
 import {
-  formatMdl,
-  mirrorCode,
-  ONE_CLICK_ADDRESS,
+  MANUAL_ORDER_CODE,
+  MIRROR_STATUS_LABEL,
   ORDER_STATUS_LABEL,
-  orderBalance,
 } from "@/modules/orders/public";
 
 export const metadata = {
@@ -24,186 +29,170 @@ export const metadata = {
 
 type PageProps = {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ produs?: string | string[] }>;
 };
 
-export default async function ComandaPage({ params }: PageProps) {
+function labelOf(
+  list: readonly { id: string; label: string }[],
+  id: string | null | undefined,
+): string {
+  if (!id) return "";
+  return list.find((item) => item.id === id)?.label ?? "";
+}
+
+function millimetres(value: number | null | undefined): number | null {
+  if (value == null || !Number.isFinite(value) || value <= 0) return null;
+  return value;
+}
+
+function lineTitle(modelName: string, spec: unknown): string {
+  const custom = readCustomName(spec).trim();
+  if (!custom || custom === modelName) return modelName;
+  return `${modelName} — ${custom}`;
+}
+
+export default async function ComandaPage({ params, searchParams }: PageProps) {
   const session = await requireStaffSession();
   if (!canManageOrders(session.user.role)) {
     redirect("/admin");
   }
   const { id } = await params;
+  const query = await searchParams;
+  const editLineId = typeof query.produs === "string" ? query.produs : undefined;
   const order = await getOrder(id);
-  if (!order) {
-    notFound();
-  }
-  if (!order.placedById) {
-    redirect(`/admin/oferte/solicitari/${order.id}`);
-  }
+  if (!order) notFound();
+  if (!order.placedById) redirect(`/admin/oferte/solicitari/${order.id}`);
 
-  const summary = readOrderSummary(order.summaryJson);
   const models = await listOrderModelChoices();
-  const mirrors =
+  const summary = readOrderSummary(order.summaryJson);
+  const when = new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeStyle: "short" });
+
+  const lines: OrderWindowLine[] =
     order.lines.length > 0
-      ? order.lines.map((line, index) => ({
-          key: line.id,
-          extension: mirrorCode(order.number, index + 1),
-          name: line.modelName,
-          code: line.modelCode,
-          summary: readOrderSummary(line.summaryJson),
-          quantity: line.quantity,
-          unitPrice: Number(line.unitPrice),
-          lineTotal: Number(line.lineTotal),
-          mirrorStatus: line.mirrorStatus,
-        }))
-      : [
-          {
-            key: "principal",
-            extension: mirrorCode(order.number, 1),
-            name: order.modelName,
-            code: order.modelCode,
-            summary,
-            quantity: order.quantity,
-            unitPrice: Number(order.retailPrice),
-            lineTotal: Number(order.retailPrice),
-            mirrorStatus: order.mirrorStatus,
-          },
-        ];
-  const retail = Number(order.retailPrice);
-  const advance = Number(order.advanceAmount);
-  const balance = orderBalance(retail, advance);
+      ? order.lines.map((line) => {
+          const lineSummary = readOrderSummary(line.summaryJson);
+          const production = isProductType(line.itemType);
+          const priced = line.priceProduct != null;
+          const priceProduct = priced ? Number(line.priceProduct) : Number(line.unitPrice);
+          const priceInstallation = priced ? Number(line.priceInstallation ?? 0) : 0;
+          const priceClimbing = priced ? Number(line.priceClimbing ?? 0) : 0;
+          const priceOther = priced ? Number(line.priceOther ?? 0) : 0;
+          const draft: ProductionDraft | undefined = production
+            ? {
+                itemType: line.itemType as ProductType,
+                mirrorStatus: line.mirrorStatus,
+                counterparties: line.counterparties,
+                collector: line.collector,
+                modelId: line.mirrorModelId ?? "",
+                customName: readCustomName(line.specJson),
+                heightMm: line.heightMm,
+                widthMm: line.widthMm,
+                quantity: line.quantity,
+                handover: line.handover,
+                packaging: line.packaging,
+                priceProduct: line.priceProduct == null ? null : Number(line.priceProduct),
+                priceInstallation:
+                  line.priceInstallation == null ? null : Number(line.priceInstallation),
+                priceClimbing: line.priceClimbing == null ? null : Number(line.priceClimbing),
+                priceOther: line.priceOther == null ? null : Number(line.priceOther),
+                comment: line.itemComment,
+                installComment: line.installComment,
+                configuratorLink: line.configuratorLink,
+                spec: readSpec(line.specJson),
+              }
+            : undefined;
+          return {
+            id: line.id,
+            kind: production ? "production" : "configured",
+            sortOrder: line.sortOrder,
+            title: lineTitle(line.modelName, line.specJson),
+            quantity: line.quantity,
+            heightMm: millimetres(line.heightMm) ?? millimetres(lineSummary?.heightMm),
+            widthMm: millimetres(line.widthMm) ?? millimetres(lineSummary?.widthMm),
+            statusLabel: MIRROR_STATUS_LABEL[line.mirrorStatus],
+            collectorLabel: labelOf(ORDER_COLLECTORS, line.collector),
+            counterpartyLabel: line.counterparties
+              .map((id) => labelOf(ORDER_COUNTERPARTIES, id))
+              .filter(Boolean)
+              .join(", "),
+            handoverLabel: labelOf(HANDOVER_METHODS, line.handover),
+            priceProduct,
+            priceInstallation,
+            priceClimbing,
+            priceOther,
+            canReorder: true,
+            canDelete: true,
+            editHref: production ? undefined : `/admin/comenzi/${order.id}/oglinzi/${line.id}`,
+            draft,
+          };
+        })
+      : order.modelCode === MANUAL_ORDER_CODE
+        ? []
+        : [
+            {
+              id: "principal",
+              kind: "principal",
+              sortOrder: 1,
+              title: order.modelName,
+              quantity: order.quantity,
+              heightMm: millimetres(summary?.heightMm),
+              widthMm: millimetres(summary?.widthMm),
+              statusLabel: MIRROR_STATUS_LABEL[order.mirrorStatus],
+              collectorLabel: "",
+              counterpartyLabel: "",
+              handoverLabel: "",
+              priceProduct: Number(order.retailPrice),
+              priceInstallation: 0,
+              priceClimbing: 0,
+              priceOther: 0,
+              canReorder: false,
+              canDelete: false,
+              editHref: `/admin/comenzi/${order.id}/oglinzi/principal`,
+            },
+          ];
 
   return (
-    <div className="space-y-8">
-      <PageHeader
-        title={order.number}
-        description="Numărul și clientul sunt ai comenzii. Fiecare oglindă se deschide separat."
-      />
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <Badge variant="outline">{ORDER_STATUS_LABEL[order.status]}</Badge>
-        <span className="text-muted-foreground">
-          {new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeStyle: "short" }).format(
-            order.placedAt,
-          )}
-        </span>
-        <Link href="/admin/comenzi" className="underline-offset-2 hover:underline">
-          Înapoi la comenzi
-        </Link>
-        <DeleteOrderButton orderId={order.id} number={order.number} appearance="text" />
-      </div>
-
-      <section className="grid gap-6 lg:grid-cols-2">
-        <div className="space-y-2 rounded-xl border border-border p-4 text-sm">
-          <h2 className="font-medium">Client</h2>
-          <p>{order.customerName}</p>
-          <p>{order.customerPhone}</p>
-          {order.deliveryAddress === ONE_CLICK_ADDRESS ? (
-            <p className="text-muted-foreground">Cumpărare cu un click. Adresa nu a fost cerută.</p>
-          ) : (
-            <p className="whitespace-pre-wrap">{order.deliveryAddress}</p>
-          )}
-          {order.customer ? (
-            <p>
-              Registru:{" "}
-              <Link
-                href={`/admin/clienti/${order.customer.id}`}
-                className="underline-offset-2 hover:underline"
-              >
-                {order.customer.code} · {order.customer.displayName}
-              </Link>
-            </p>
-          ) : (
-            <p className="text-muted-foreground">Comanda nu este asociată unei fișe de client.</p>
-          )}
-        </div>
-        <div className="space-y-2 rounded-xl border border-border p-4 text-sm">
-          <h2 className="font-medium">{order.lines.length > 0 ? "Total" : "Produs"}</h2>
-          {order.lines.length === 0 ? (
-            <p>
-              {order.modelName} · {order.modelCode}
-            </p>
-          ) : (
-            <p>
-              {order.lines.length} {order.lines.length === 1 ? "produs" : "produse"}
-            </p>
-          )}
-          <p>
-            {order.lines.length > 0 ? "Total" : "Preț"}: {formatMdl(retail)}
-          </p>
-          <p>Avans: {formatMdl(advance)}</p>
-          <p>Sold: {formatMdl(balance)}</p>
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium tracking-tight">Oglinzi</h2>
-        <ul className="divide-y divide-border rounded-xl border border-border">
-          {mirrors.map((mirror) => (
-            <li key={mirror.key} className="flex flex-wrap items-baseline justify-between gap-3 p-4 text-sm">
-              <div className="min-w-0">
-                <Link
-                  href={`/admin/comenzi/${order.id}/oglinzi/${mirror.key}`}
-                  className="font-medium underline-offset-2 hover:underline"
-                >
-                  {mirror.extension}
-                </Link>
-                <p>{mirror.name}</p>
-                <div>
-                  <Link
-                    href={`/admin/comenzi/${order.id}/oglinzi/${mirror.key}`}
-                    className="text-sm underline-offset-2 hover:underline"
-                  >
-                    Editează
-                  </Link>
-                </div>
-                <p className="text-muted-foreground">
-                  {mirror.code}
-                  {mirror.summary
-                    ? ` · ${mirror.summary.widthMm} × ${mirror.summary.heightMm} mm · ${mirror.summary.glassTypeLabel} · ${mirror.summary.lightingLabel}`
-                    : ""}
-                </p>
-              </div>
-              <div className="flex flex-col items-end gap-2">
-                <p>
-                  {mirror.quantity} × {formatMdl(mirror.unitPrice)} = {formatMdl(mirror.lineTotal)}
-                </p>
-                <MirrorStatusSelect orderId={order.id} mirrorKey={mirror.key} status={mirror.mirrorStatus} />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section id="oglinda-noua" className="space-y-3 rounded-xl border border-border p-4">
-        <h2 className="text-lg font-medium tracking-tight">Adaugă oglindă</h2>
-        <AddOrderMirror orderId={order.id} models={models} />
-      </section>
-
-      <OrderManage
-        orderId={order.id}
-        status={order.status}
-        advanceAmount={advance}
-        linked={order.customer != null}
-      />
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium tracking-tight">Istoric status</h2>
-        <ul className="divide-y divide-border rounded-xl border border-border text-sm">
-          {order.statusEvents.map((event) => (
-            <li key={event.id} className="space-y-1 px-4 py-3">
-              <p>
-                {event.fromStatus ? ORDER_STATUS_LABEL[event.fromStatus] : "—"} →{" "}
-                {ORDER_STATUS_LABEL[event.toStatus]}
-              </p>
-              <p className="text-muted-foreground">
-                {new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeStyle: "short" }).format(
-                  event.createdAt,
-                )}
-                {event.note ? ` · ${event.note}` : ""}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
+    <OrderWindow
+      order={{
+        id: order.id,
+        number: order.number,
+        status: order.status,
+        retailPrice: Number(order.retailPrice),
+        advanceAmount: Number(order.advanceAmount),
+        balanceAmount: order.balanceAmount == null ? null : Number(order.balanceAmount),
+        advanceMethod: order.advanceMethod,
+        balanceMethod: order.balanceMethod,
+        discountNote: order.discountNote,
+        productionDays: order.productionDays,
+        comment: order.comment,
+        customerCompany: order.customerCompany,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        customerPhoneExtra: order.customerPhoneExtra,
+        customerEmail: order.customerEmail,
+        deliveryAddress: order.deliveryAddress,
+        customerKind: order.customerKind,
+        leadSource: order.leadSource,
+        interests: order.interests,
+        wishes: order.wishes,
+        customer: order.customer
+          ? {
+              id: order.customer.id,
+              code: order.customer.code,
+              displayName: order.customer.displayName,
+            }
+          : null,
+      }}
+      lines={lines}
+      models={models}
+      editLineId={editLineId}
+      events={order.statusEvents.map((event) => ({
+        id: event.id,
+        fromLabel: event.fromStatus ? ORDER_STATUS_LABEL[event.fromStatus] : "—",
+        toLabel: ORDER_STATUS_LABEL[event.toStatus],
+        note: event.note,
+        when: when.format(event.createdAt),
+      }))}
+    />
   );
 }

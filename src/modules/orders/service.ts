@@ -14,7 +14,20 @@ import type { ConfiguratorState } from "@/modules/configurator/map-to-engine";
 import { recalculateFromConfigPayload } from "@/modules/offers/recalc";
 import { loadCatalogMaterialsForEngine } from "@/modules/pricing/queries";
 import { nextOrderNumber } from "@/modules/orders/codes";
-import { acceptedPayablePrice, CUSTOM_PROJECT_CODE } from "@/modules/orders/public";
+import {
+  acceptedPayablePrice,
+  CUSTOM_PROJECT_CODE,
+  MANUAL_ORDER_CODE,
+  MANUAL_ORDER_NAME,
+} from "@/modules/orders/public";
+import type { StaffOrderInput } from "@/modules/orders/schemas";
+import {
+  isProductType,
+  ORDER_COLLECTORS,
+  ORDER_COUNTERPARTIES,
+  productLineTotal,
+  type ProductDraft,
+} from "@/modules/orders/order-products";
 
 export type OrderMutation =
   | { ok: true; id: string; number: string; retailPrice: number; currency: "MDL" }
@@ -162,6 +175,57 @@ export async function placeOrder(input: {
   };
 }
 
+/** Staff order header. No catalog product and no customer-registry record. */
+export async function createStaffOrder(
+  input: StaffOrderInput & { staffId: string },
+): Promise<{ ok: true; id: string; number: string } | { ok: false; message: string }> {
+  const number = await nextOrderNumber();
+  const created = await prisma.customerOrder.create({
+    data: {
+      number,
+      status: input.status,
+      mirrorStatus: "WAITING",
+      customerName: input.customerName,
+      customerPhone: input.phone.display,
+      phoneKey: input.phone.key,
+      deliveryAddress: input.address,
+      customerCompany: input.company,
+      customerPhoneExtra: input.phoneExtra,
+      customerEmail: input.email,
+      customerKind: input.customerKind,
+      productionDays: input.productionDays,
+      discountNote: input.discountNote,
+      advanceMethod: input.advanceMethod,
+      balanceAmount: input.balance,
+      balanceMethod: input.balanceMethod,
+      leadSource: input.source,
+      interests: input.interests,
+      wishes: input.wishes,
+      comment: input.comment,
+      modelCode: MANUAL_ORDER_CODE,
+      modelName: MANUAL_ORDER_NAME,
+      configJson: {},
+      summaryJson: {},
+      retailPrice: input.total,
+      currency: "MDL",
+      advanceAmount: input.advance,
+      quantity: 1,
+      placedById: input.staffId,
+      openedAt: new Date(),
+      statusEvents: {
+        create: {
+          fromStatus: null,
+          toStatus: input.status,
+          note: input.comment || "Comandă creată manual",
+          changedById: input.staffId,
+        },
+      },
+    },
+    select: { id: true, number: true },
+  });
+  return { ok: true, id: created.id, number: created.number };
+}
+
 export async function sendSiteRequestToProduction(input: {
   orderId: string;
   staffId: string;
@@ -283,6 +347,44 @@ export async function setMirrorStatus(input: {
   return { ok: true };
 }
 
+/** Saves the assembler or the counterparties chosen on the orders board. */
+export async function setLineDesk(input: {
+  orderId: string;
+  lineId: string;
+  collector?: string;
+  counterparties?: string[];
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  const line = await prisma.customerOrderLine.findFirst({
+    where: { id: input.lineId, orderId: input.orderId },
+    select: { id: true },
+  });
+  if (!line) {
+    return { ok: false, message: "Poziția nu a fost găsită." };
+  }
+  const data: { collector?: string; counterparties?: string[] } = {};
+  if (input.collector !== undefined) {
+    const collector = input.collector.trim();
+    if (collector && !ORDER_COLLECTORS.some((item) => item.id === collector)) {
+      return { ok: false, message: "Asamblorul nu este recunoscut." };
+    }
+    data.collector = collector;
+  }
+  if (input.counterparties !== undefined) {
+    const allowed = new Set<string>(ORDER_COUNTERPARTIES.map((item) => item.id));
+    const ids = [
+      ...new Set(input.counterparties.map((id) => id.trim()).filter((id) => allowed.has(id))),
+    ];
+    if (ids.length > 16) {
+      return { ok: false, message: "Prea multe contrapartide." };
+    }
+    data.counterparties = ids;
+  }
+  if (data.collector !== undefined || data.counterparties !== undefined) {
+    await prisma.customerOrderLine.update({ where: { id: line.id }, data });
+  }
+  return { ok: true };
+}
+
 export async function setOrderAdvance(input: {
   orderId: string;
   advanceAmount: number;
@@ -334,6 +436,196 @@ export async function linkOrderCustomer(input: {
   await prisma.customerOrder.update({
     where: { id: order.id },
     data: { customerId: customer.id },
+  });
+  return { ok: true };
+}
+
+function productionSpec(draft: ProductDraft): Prisma.InputJsonObject {
+  const spec: Prisma.InputJsonObject = {};
+  for (const [key, value] of Object.entries(draft.spec)) spec[key] = value;
+  if (draft.customName) spec.custom_name = draft.customName;
+  return spec;
+}
+
+/** Actualizează panourile de jos. Totalul se schimbă doar din suma introdusă aici. */
+export async function updateStaffOrderWindow(
+  orderId: string,
+  input: StaffOrderInput,
+  staffId: string,
+): Promise<OrderMutation> {
+  const order = await prisma.customerOrder.findUnique({
+    where: { id: orderId },
+    select: { id: true, number: true, status: true, currency: true },
+  });
+  if (!order) return { ok: false, message: "Comanda nu a fost găsită." };
+
+  await prisma.$transaction(async (tx) => {
+    await tx.customerOrder.update({
+      where: { id: orderId },
+      data: {
+        status: input.status,
+        retailPrice: input.total,
+        advanceAmount: input.advance,
+        advanceMethod: input.advanceMethod,
+        balanceAmount: input.balance,
+        balanceMethod: input.balanceMethod,
+        discountNote: input.discountNote,
+        productionDays: input.productionDays,
+        comment: input.comment,
+        customerCompany: input.company,
+        customerName: input.customerName,
+        customerPhone: input.phone.display,
+        phoneKey: input.phone.key,
+        customerPhoneExtra: input.phoneExtra,
+        customerEmail: input.email,
+        deliveryAddress: input.address,
+        customerKind: input.customerKind,
+        leadSource: input.source,
+        interests: input.interests,
+        wishes: input.wishes,
+      },
+    });
+    if (order.status !== input.status) {
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId,
+          fromStatus: order.status,
+          toStatus: input.status,
+          note: "Actualizat din fereastra comenzii.",
+          changedById: staffId,
+        },
+      });
+    }
+  });
+
+  return {
+    ok: true,
+    id: order.id,
+    number: order.number,
+    retailPrice: input.total,
+    currency: order.currency,
+  };
+}
+
+async function productionModel(modelId: string | null) {
+  if (!modelId) return null;
+  return prisma.mirrorModel.findUnique({
+    where: { id: modelId },
+    select: { id: true, name: true, code: true },
+  });
+}
+
+function productionLineData(draft: ProductDraft, model: { name: string; code: string } | null) {
+  return {
+    itemType: draft.itemType,
+    mirrorModelId: model ? draft.modelId : null,
+    modelCode: model?.code ?? "PRODUS",
+    modelName: model?.name ?? draft.customName ?? "Produs",
+    mirrorStatus: draft.mirrorStatus ?? "WAITING",
+    counterparties: draft.materialStatuses,
+    collector: draft.collector ?? "",
+    handover: draft.handoverMethod,
+    packaging: draft.packaging ?? "",
+    heightMm: draft.heightMm,
+    widthMm: draft.widthMm,
+    priceProduct: draft.priceProduct,
+    priceInstallation: draft.priceInstallation,
+    priceClimbing: draft.priceClimbing,
+    priceOther: draft.priceOther,
+    itemComment: draft.comment ?? "",
+    installComment: draft.commentInstallation ?? "",
+    configuratorLink: draft.configuratorLink ?? "",
+    specJson: productionSpec(draft),
+    quantity: draft.quantity,
+    unitPrice: draft.priceProduct,
+    lineTotal: productLineTotal(draft),
+  };
+}
+
+/** Adaugă o linie de producție. Nu modifică totalul comenzii. */
+export async function addProductionLine(
+  orderId: string,
+  draft: ProductDraft,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const order = await prisma.customerOrder.findUnique({
+    where: { id: orderId },
+    select: { id: true },
+  });
+  if (!order) return { ok: false, message: "Comanda nu a fost găsită." };
+  const model = await productionModel(draft.modelId);
+  if (draft.modelId && !model) return { ok: false, message: "Modelul nu a fost găsit." };
+  const last = await prisma.customerOrderLine.findFirst({
+    where: { orderId },
+    orderBy: { sortOrder: "desc" },
+    select: { sortOrder: true },
+  });
+  await prisma.customerOrderLine.create({
+    data: {
+      orderId,
+      sortOrder: (last?.sortOrder ?? 0) + 1,
+      ...productionLineData(draft, model),
+      configJson: {},
+      summaryJson: {},
+    },
+  });
+  return { ok: true };
+}
+
+/** Editează o linie de producție. Liniile din configurator rămân pe pagina lor. */
+export async function updateProductionLine(
+  orderId: string,
+  lineId: string,
+  draft: ProductDraft,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const line = await prisma.customerOrderLine.findFirst({
+    where: { id: lineId, orderId },
+    select: { id: true, itemType: true },
+  });
+  if (!line || !isProductType(line.itemType)) {
+    return { ok: false, message: "Linia de producție nu a fost găsită." };
+  }
+  const model = await productionModel(draft.modelId);
+  if (draft.modelId && !model) return { ok: false, message: "Modelul nu a fost găsit." };
+  await prisma.customerOrderLine.update({
+    where: { id: line.id },
+    data: productionLineData(draft, model),
+  });
+  return { ok: true };
+}
+
+/** Șterge o linie de producție, chiar dacă este ultima. Totalul comenzii rămâne neschimbat. */
+export async function deleteProductionLine(
+  orderId: string,
+  lineId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const line = await prisma.customerOrderLine.findFirst({
+    where: { id: lineId, orderId },
+    select: { id: true, itemType: true },
+  });
+  if (!line || !isProductType(line.itemType)) {
+    return { ok: false, message: "Linia de producție nu a fost găsită." };
+  }
+  await prisma.customerOrderLine.delete({ where: { id: line.id } });
+  return { ok: true };
+}
+
+/** Schimbă ordinea unei linii, de producție sau din configurator. */
+export async function reorderOrderLine(
+  orderId: string,
+  lineId: string,
+  position: number,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!Number.isInteger(position) || position < 1 || position > 999) {
+    return { ok: false, message: "Poziția trebuie să fie între 1 și 999." };
+  }
+  const line = await prisma.customerOrderLine.findFirst({
+    where: { id: lineId, orderId },
+    select: { id: true },
+  });
+  if (!line) return { ok: false, message: "Linia nu a fost găsită." };
+  await prisma.customerOrderLine.update({
+    where: { id: line.id },
+    data: { sortOrder: position },
   });
   return { ok: true };
 }
@@ -523,8 +815,9 @@ export async function addOrderMirror(input: {
   if (!quoted.ok) {
     return quoted;
   }
+  const manual = order.modelCode === MANUAL_ORDER_CODE;
   const created = await prisma.$transaction(async (tx) => {
-    if (order.lines.length === 0) {
+    if (order.lines.length === 0 && !manual) {
       await tx.customerOrderLine.create({
         data: {
           orderId: order.id,
@@ -547,7 +840,11 @@ export async function addOrderMirror(input: {
       });
     }
     const sortOrder =
-      order.lines.length === 0 ? 1 : Math.max(...order.lines.map((item) => item.sortOrder)) + 1;
+      order.lines.length === 0
+        ? manual
+          ? 0
+          : 1
+        : Math.max(...order.lines.map((item) => item.sortOrder)) + 1;
     const line = await tx.customerOrderLine.create({
       data: {
         orderId: order.id,
@@ -565,17 +862,19 @@ export async function addOrderMirror(input: {
       },
       select: { id: true },
     });
-    const lines = await tx.customerOrderLine.findMany({
-      where: { orderId: order.id },
-      select: { lineTotal: true, quantity: true },
-    });
-    await tx.customerOrder.update({
-      where: { id: order.id },
-      data: {
-        retailPrice: money(lines.reduce((sum, item) => sum + Number(item.lineTotal), 0)),
-        quantity: lines.reduce((sum, item) => sum + item.quantity, 0),
-      },
-    });
+    if (!manual) {
+      const lines = await tx.customerOrderLine.findMany({
+        where: { orderId: order.id },
+        select: { lineTotal: true, quantity: true },
+      });
+      await tx.customerOrder.update({
+        where: { id: order.id },
+        data: {
+          retailPrice: money(lines.reduce((sum, item) => sum + Number(item.lineTotal), 0)),
+          quantity: lines.reduce((sum, item) => sum + item.quantity, 0),
+        },
+      });
+    }
     return line;
   });
   return { ok: true, lineId: created.id };
@@ -588,9 +887,10 @@ export async function removeOrderMirror(input: {
 }): Promise<{ ok: true } | { ok: false; message: string }> {
   const order = await prisma.customerOrder.findUnique({
     where: { id: input.orderId },
-    select: {
+      select: {
       id: true,
       placedById: true,
+      modelCode: true,
       advanceAmount: true,
       lines: {
         orderBy: { sortOrder: "asc" },
@@ -625,6 +925,10 @@ export async function removeOrderMirror(input: {
     return { ok: false, message: "Oglinda nu a fost găsită." };
   }
   const total = money(remaining.reduce((sum, item) => sum + Number(item.lineTotal), 0));
+  if (order.modelCode === MANUAL_ORDER_CODE) {
+    await prisma.customerOrderLine.delete({ where: { id: line.id } });
+    return { ok: true };
+  }
   if (Number(order.advanceAmount) > total) {
     return { ok: false, message: "Avansul este mai mare decât prețul rămas." };
   }

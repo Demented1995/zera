@@ -72,8 +72,8 @@ describe("orders", () => {
     );
     assert.equal(formatMdl(700.7), "701 MDL");
     assert.equal(orderBalance(489.6, 100), 389.6);
-    assert.equal(mirrorCode("CMD-2026-0013", 1), "CMD-2026-0013/1");
-    assert.equal(mirrorCode("CMD-2026-0013", 2), "CMD-2026-0013/2");
+    assert.equal(mirrorCode("ZR-01", 1), "ZR-01/1");
+    assert.equal(mirrorCode("ZR-01", 2), "ZR-01/2");
   });
 
   it("rejects passwords, registration fields, and a client-supplied price", () => {
@@ -215,7 +215,7 @@ describe("orders", () => {
       return;
     }
     createdOrderIds.push(placed.id);
-    assert.match(placed.number, /^CMD-\d{4}-\d{4}$/);
+    assert.match(placed.number, /^ZR-\d{2,}$/);
     assert.equal(findForbiddenCommercialKey(placed), null);
     assert.equal(
       await prisma.customer.count({ where: { phoneKey: phone.replace(/\D/g, "") } }),

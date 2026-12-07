@@ -5,26 +5,35 @@ import { revalidatePath } from "next/cache";
 import { requireStaffSession } from "@/lib/auth/guards";
 import { canManageOrders } from "@/modules/orders/permissions";
 import {
+  parseCreateStaffOrder,
   parseMirrorStatus,
   parseOrderAdvance,
   parseOrderCustomerLink,
   parseOrderStatus,
   parsePlaceOrder,
 } from "@/modules/orders/schemas";
+import { isProductType, parseProduct } from "@/modules/orders/order-products";
 import { markSiteRequestOpened } from "@/modules/orders/queries";
 import { formatMdl, type PlaceOrderResult } from "@/modules/orders/public";
 import {
   addOrderMirror,
+  addProductionLine,
+  createStaffOrder,
   deleteOrder,
+  deleteProductionLine,
   linkOrderCustomer,
   placeOrder,
   removeOrderMirror,
+  reorderOrderLine,
   saveOrderMirror,
   sendSiteRequestToProduction,
+  setLineDesk,
   setMirrorStatus,
   setOrderAdvance,
   setOrderStatus,
   unlinkOrderCustomer,
+  updateProductionLine,
+  updateStaffOrderWindow,
 } from "@/modules/orders/service";
 function denied(): { ok: false; message: string } {
   return { ok: false, message: "Acces interzis." };
@@ -49,6 +58,27 @@ export async function placeOrderAction(raw: unknown): Promise<PlaceOrderResult> 
   revalidatePath("/admin/comenzi");
   revalidatePath(`/admin/comenzi/${saved.id}`);
   return { ok: true, number: saved.number };
+}
+
+export async function createStaffOrderAction(
+  raw: unknown,
+): Promise<{ ok: true; id: string; number: string } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) {
+    return denied();
+  }
+  const parsed = parseCreateStaffOrder(raw);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  const saved = await createStaffOrder({ ...parsed.data, staffId: session.user.id });
+  if (!saved.ok) {
+    return saved;
+  }
+  revalidatePath("/admin");
+  revalidatePath("/admin/comenzi");
+  revalidatePath(`/admin/comenzi/${saved.id}`);
+  return saved;
 }
 
 export async function markSiteRequestOpenedAction(orderId: string): Promise<void> {
@@ -120,6 +150,28 @@ export async function setOrderStatusAction(
   revalidatePath("/admin/comenzi");
   revalidatePath(`/admin/comenzi/${parsed.data.orderId}`);
   return { ok: true, message: "Statusul a fost actualizat." };
+}
+
+export async function setLineDeskAction(raw: {
+  orderId: string;
+  lineId: string;
+  collector?: string;
+  counterparties?: string[];
+}): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) {
+    return denied();
+  }
+  if (!raw.orderId || !raw.lineId) {
+    return { ok: false, message: "Poziția nu a fost găsită." };
+  }
+  const saved = await setLineDesk(raw);
+  if (!saved.ok) {
+    return saved;
+  }
+  revalidatePath("/admin/comenzi");
+  revalidatePath(`/admin/comenzi/${raw.orderId}`);
+  return { ok: true, message: "Poziția a fost actualizată." };
 }
 
 export async function setOrderAdvanceAction(
@@ -252,4 +304,84 @@ export async function unlinkOrderCustomerAction(
   }
   revalidatePath(`/admin/comenzi/${orderId}`);
   return { ok: true, message: "Asocierea cu clientul a fost eliminată." };
+}
+
+function refreshOrder(orderId: string) {
+  revalidatePath("/admin/comenzi");
+  revalidatePath(`/admin/comenzi/${orderId}`);
+}
+
+export async function updateStaffOrderWindowAction(
+  orderId: string,
+  raw: unknown,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) return denied();
+  const parsed = parseCreateStaffOrder(raw);
+  if (!parsed.ok) return parsed;
+  const saved = await updateStaffOrderWindow(orderId, parsed.data, session.user.id);
+  if (!saved.ok) return saved;
+  refreshOrder(orderId);
+  return { ok: true };
+}
+
+async function saveProduction(
+  orderId: string,
+  itemType: string,
+  formData: FormData,
+  lineId?: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) return denied();
+  if (!isProductType(itemType)) return { ok: false, message: "Tipul de produs nu este recunoscut." };
+  const draft = parseProduct(formData, itemType);
+  if (typeof draft === "string") return { ok: false, message: draft };
+  const saved = lineId
+    ? await updateProductionLine(orderId, lineId, draft)
+    : await addProductionLine(orderId, draft);
+  if (!saved.ok) return saved;
+  refreshOrder(orderId);
+  return { ok: true };
+}
+
+export async function addProductionLineAction(
+  orderId: string,
+  itemType: string,
+  formData: FormData,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  return saveProduction(orderId, itemType, formData);
+}
+
+export async function updateProductionLineAction(
+  orderId: string,
+  lineId: string,
+  itemType: string,
+  formData: FormData,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  return saveProduction(orderId, itemType, formData, lineId);
+}
+
+export async function deleteProductionLineAction(
+  orderId: string,
+  lineId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) return denied();
+  const saved = await deleteProductionLine(orderId, lineId);
+  if (!saved.ok) return saved;
+  refreshOrder(orderId);
+  return { ok: true };
+}
+
+export async function reorderOrderLineAction(
+  orderId: string,
+  lineId: string,
+  position: number,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const session = await requireStaffSession();
+  if (!canManageOrders(session.user.role)) return denied();
+  const saved = await reorderOrderLine(orderId, lineId, position);
+  if (!saved.ok) return saved;
+  refreshOrder(orderId);
+  return { ok: true };
 }

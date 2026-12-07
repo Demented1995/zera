@@ -17,6 +17,8 @@ function issuedTail(code: string | null, prefix: string): number {
 export async function allocateSequentialNumber(input: {
   name: string;
   prefix: string;
+  /** Minimum digits. 100 with width 2 stays 100. */
+  pad?: number;
   latest: (tx: Prisma.TransactionClient) => Promise<string | null>;
 }): Promise<string> {
   const next = await prisma.$transaction(async (tx) => {
@@ -34,5 +36,5 @@ export async function allocateSequentialNumber(input: {
     });
     return value;
   });
-  return `${input.prefix}${String(next).padStart(4, "0")}`;
+  return `${input.prefix}${String(next).padStart(input.pad ?? 4, "0")}`;
 }

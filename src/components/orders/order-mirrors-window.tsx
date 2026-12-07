@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import Link from "next/link";
 
 import {
@@ -25,16 +26,25 @@ export function OrderMirrorsWindow({
   number,
   customerName,
   mirrors,
+  trigger = "number",
 }: {
   orderId: string;
   number: string;
   customerName: string;
   mirrors: OrderMirrorRow[];
+  trigger?: "number" | "plus";
 }) {
   return (
     <Dialog>
-      <DialogTrigger className="font-semibold text-white underline-offset-2 hover:underline">
-        {number}
+      <DialogTrigger
+        aria-label={trigger === "plus" ? `Pozițiile ${number}` : undefined}
+        className={
+          trigger === "plus"
+            ? "inline-flex size-7 items-center justify-center rounded bg-[#ed9c28] text-white"
+            : "font-semibold text-white underline-offset-2 hover:underline"
+        }
+      >
+        {trigger === "plus" ? <Plus className="size-3.5" /> : number}
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg" closeLabel="Închide">
         <DialogHeader>

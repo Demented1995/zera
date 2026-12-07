@@ -24,7 +24,7 @@ describe("sequential public numbers", () => {
       assert.equal(new Set(batch).size, batch.length);
     }
     assert.match(offers[0] ?? "", /^OFT-\d{4}-\d{4}$/);
-    assert.match(orders[0] ?? "", /^CMD-\d{4}-\d{4}$/);
+    assert.match(orders[0] ?? "", /^ZR-\d{2,}$/);
     assert.match(models[0] ?? "", /^MOD-\d{4}-\d{4}$/);
     assert.match(customers[0] ?? "", /^CLT-\d{4}-\d{4}$/);
   });

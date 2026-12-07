@@ -171,7 +171,7 @@ describe("public shop", () => {
       return;
     }
     createdOrderIds.push(placed.id);
-    assert.match(placed.number, /^CMD-\d{4}-\d{4}$/);
+    assert.match(placed.number, /^ZR-\d{2,}$/);
     assert.equal(findForbiddenCommercialKey(placed), null);
     assert.equal(await prisma.customer.count({ where: { phoneKey: phone.replace(/\D/g, "") } }), before);
     const stored = await prisma.customerOrder.findUnique({ where: { id: placed.id } });

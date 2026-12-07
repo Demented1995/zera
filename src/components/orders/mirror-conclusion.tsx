@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Printer } from "lucide-react";
 
 import { MirrorPlacementForm } from "@/components/orders/mirror-placement-form";
 import {
@@ -77,10 +77,11 @@ export function MirrorConclusion({ data }: { data: MirrorConclusionData }) {
   return (
     <Dialog>
       <DialogTrigger
-        aria-label={`Concluzia ${data.name}`}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded bg-[#243140] text-white"
+        aria-label={`Fișa ${data.name}`}
+        title="Fișă"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded bg-[#5bc0de] text-white"
       >
-        <Plus className="size-3.5" />
+        <Printer className="size-3.5" />
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto p-0 sm:max-w-4xl" closeLabel="Închide">
         <div className="grid md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">

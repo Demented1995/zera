@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { redirect } from "next/navigation";
 import type { MirrorStatus, OrderStatus } from "@prisma/client";
 
 import { DeleteOrderButton } from "@/components/orders/delete-order-button";
+import { LineCollectorSelect, LineCounterpartySelect } from "@/components/orders/line-desk-fields";
 import { MirrorConclusion } from "@/components/orders/mirror-conclusion";
 import { MirrorStatusSelect } from "@/components/orders/mirror-status-select";
 import { OrderFilters } from "@/components/orders/order-filters";
@@ -12,17 +13,17 @@ import { OrderStatusSelect } from "@/components/orders/order-status-select";
 import { mediaPath } from "@/modules/catalog/images/service";
 import { getConfiguratorLayout } from "@/modules/configurator/layout-store";
 import { professionalConclusionRows } from "@/modules/orders/conclusion";
+import { HANDOVER_METHODS, isProductType } from "@/modules/orders/order-products";
 import { readMirrorPlacement } from "@/modules/orders/placement";
 import { requireStaffSession } from "@/lib/auth/guards";
 import { canManageOrders } from "@/modules/orders/permissions";
 import { listOrders, readOrderSummary } from "@/modules/orders/queries";
 import {
   formatMdl,
+  MANUAL_ORDER_CODE,
   mirrorCode,
   MIRROR_STATUS_LABEL,
   ORDER_STATUS_LABEL,
-  orderBoardComment,
-  orderBoardMethod,
 } from "@/modules/orders/public";
 
 export const metadata = {
@@ -77,6 +78,30 @@ function sizeLabel(value: number): string {
   return Number.isFinite(value) && value > 0 ? String(Math.round(value)) : "—";
 }
 
+function dayStamp(date: Date): number {
+  const [year, month, day] = dayKey(date).split("-").map(Number);
+  return Date.UTC(year, month - 1, day);
+}
+
+function remainingLabel(placedAt: Date, productionDays: number): string {
+  const days = Math.round((dayStamp(placedAt) + productionDays * 86_400_000 - dayStamp(new Date())) / 86_400_000);
+  if (days > 1) {
+    return `Răm. ${days} zile`;
+  }
+  if (days === 1) {
+    return "Răm. 1 zi";
+  }
+  if (days === 0) {
+    return "Astăzi";
+  }
+  const late = Math.abs(days);
+  return late === 1 ? "Depășit 1 zi" : `Depășit ${late} zile`;
+}
+
+function handoverLabel(id: string): string {
+  return HANDOVER_METHODS.find((item) => item.id === id)?.label ?? "—";
+}
+
 function photoUrl(
   modelId: string | null,
   imageId: string | null,
@@ -99,6 +124,7 @@ function mirrorsOf(
     id: string;
     number: string;
     modelName: string;
+    modelCode: string;
     mirrorModelId: string | null;
     summaryJson: unknown;
     placementJson: unknown;
@@ -107,13 +133,21 @@ function mirrorsOf(
     mirrorModel: ListedModel;
     lines: Array<{
       id: string;
+      itemType: string;
       modelName: string;
       mirrorModelId: string | null;
       imageId: string | null;
       summaryJson: unknown;
       placementJson: unknown;
+      quantity: number;
       lineTotal: { toString(): string } | number;
       mirrorStatus: MirrorStatus;
+      heightMm: number | null;
+      widthMm: number | null;
+      collector: string;
+      counterparties: string[];
+      handover: string;
+      itemComment: string;
       mirrorModel: ListedModel;
     }>;
   },
@@ -123,7 +157,9 @@ function mirrorsOf(
     row.lines.length > 0
       ? row.lines.map((line) => ({
           key: line.id,
+          itemType: line.itemType,
           name: line.modelName,
+          quantity: line.quantity,
           photoUrl: photoUrl(
             line.mirrorModelId,
             line.imageId,
@@ -133,33 +169,57 @@ function mirrorsOf(
           placement: readMirrorPlacement(line.placementJson),
           price: Number(line.lineTotal),
           status: line.mirrorStatus,
+          heightMm: line.heightMm,
+          widthMm: line.widthMm,
+          collector: line.collector,
+          counterparties: line.counterparties,
+          handover: line.handover,
+          comment: line.itemComment,
+          editable: true,
         }))
-      : [
-          {
-            key: "principal",
-            name: row.modelName,
-            photoUrl: photoUrl(row.mirrorModelId, null, row.mirrorModel?.images[0]?.id ?? null),
-            summary: readOrderSummary(row.summaryJson),
-            placement: readMirrorPlacement(row.placementJson),
-            price: Number(row.retailPrice),
-            status: row.mirrorStatus,
-          },
-        ];
+      : row.modelCode === MANUAL_ORDER_CODE
+        ? []
+        : [
+            {
+              key: "principal",
+              itemType: "configured",
+              name: row.modelName,
+              quantity: 1,
+              photoUrl: photoUrl(row.mirrorModelId, null, row.mirrorModel?.images[0]?.id ?? null),
+              summary: readOrderSummary(row.summaryJson),
+              placement: readMirrorPlacement(row.placementJson),
+              price: Number(row.retailPrice),
+              status: row.mirrorStatus,
+              heightMm: null as number | null,
+              widthMm: null as number | null,
+              collector: "",
+              counterparties: [] as string[],
+              handover: "",
+              comment: "",
+              editable: false,
+            },
+          ];
   return source.map((item, index) => ({
     key: item.key,
     code: mirrorCode(row.number, index + 1),
-    name: item.name,
+    name: item.quantity > 1 ? `${item.name} × ${item.quantity}` : item.name,
     photoUrl: item.photoUrl,
     rows: professionalConclusionRows(item.summary, layout),
     placement: item.placement,
     glass: item.summary?.glassTypeLabel ?? "—",
-    height: item.summary?.heightMm ?? Number.NaN,
-    width: item.summary?.widthMm ?? Number.NaN,
-    features: item.summary?.features ?? [],
-    known: item.summary != null,
+    height: item.heightMm ?? item.summary?.heightMm ?? Number.NaN,
+    width: item.widthMm ?? item.summary?.widthMm ?? Number.NaN,
+    known: item.summary != null || item.heightMm != null,
     price: item.price,
     status: item.status,
-    href: `/admin/comenzi/${row.id}/oglinzi/${item.key}`,
+    collector: item.collector,
+    counterparties: item.counterparties,
+    handover: item.handover,
+    comment: item.comment,
+    editable: item.editable,
+    href: isProductType(item.itemType)
+      ? `/admin/comenzi/${row.id}?produs=${item.key}`
+      : `/admin/comenzi/${row.id}/oglinzi/${item.key}`,
   }));
 }
 
@@ -180,17 +240,6 @@ export default async function ComenziPage({ searchParams }: PageProps) {
     page: Number.isFinite(page) ? page : 1,
   });
 
-  const groups: Array<{ key: string; label: string; rows: typeof result.rows }> = [];
-  for (const row of result.rows) {
-    const key = dayKey(row.placedAt);
-    const last = groups[groups.length - 1];
-    if (!last || last.key !== key) {
-      groups.push({ key, label: dayLabel(row.placedAt), rows: [row] });
-    } else {
-      last.rows.push(row);
-    }
-  }
-
   function hrefFor(nextPage: number) {
     const search = new URLSearchParams();
     if (params.q?.trim()) {
@@ -207,26 +256,35 @@ export default async function ComenziPage({ searchParams }: PageProps) {
   }
 
   return (
+    <div className="space-y-3">
+    <div className="flex justify-end">
+      <Link
+        href="/admin/comenzi/nou"
+        className="inline-flex h-8 items-center rounded-lg bg-[#3e5163] px-3 text-sm font-medium text-white"
+      >
+        Comandă nouă
+      </Link>
+    </div>
     <div className="overflow-hidden rounded-md border border-[#d7dbe2] bg-white">
       <div className="bg-[#3e5163] px-4 py-3 text-sm font-semibold tracking-wide text-white uppercase">
         Comenzi ({result.total})
       </div>
       <OrderFilters q={params.q ?? ""} status={status} mirror={mirror} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[960px] border-collapse text-left text-xs">
-          <thead className="bg-[#f7f8fa] text-[11px] tracking-wide text-[#6b7280] uppercase">
+        <table className="w-full min-w-[1180px] border-collapse text-left text-xs text-[#333]">
+          <thead className="border-b border-[#ddd] text-[11px] font-semibold tracking-wide text-[#333] uppercase">
             <tr>
-              <th className="px-3 py-2 font-medium">Data</th>
-              <th className="px-2 py-2 font-medium">#</th>
-              <th className="px-2 py-2 font-medium">Status</th>
-              <th className="px-2 py-2 font-medium">Client</th>
-              <th className="px-2 py-2 font-medium">Oglindă</th>
-              <th className="px-2 py-2 font-medium">Înălțime</th>
-              <th className="px-2 py-2 font-medium">Lățime</th>
-              <th className="px-2 py-2 font-medium">Statut</th>
-              <th className="px-2 py-2 font-medium">Metodă</th>
-              <th className="px-2 py-2 font-medium">Comentariu</th>
-              <th className="px-2 py-2 font-medium"></th>
+              <th className="px-2 py-2 font-semibold">Data</th>
+              <th className="px-2 py-2 font-semibold">#</th>
+              <th className="px-2 py-2 font-semibold">Model</th>
+              <th className="px-2 py-2 font-semibold">Înălțime</th>
+              <th className="px-2 py-2 font-semibold">Lățime</th>
+              <th className="px-2 py-2 font-semibold">Status</th>
+              <th className="px-2 py-2 font-semibold">Asamblor</th>
+              <th className="px-2 py-2 font-semibold">Contrapartidă</th>
+              <th className="px-2 py-2 font-semibold">Metodă</th>
+              <th className="px-2 py-2 font-semibold">Comentariu</th>
+              <th className="px-2 py-2 font-semibold"></th>
             </tr>
           </thead>
           <tbody>
@@ -237,125 +295,122 @@ export default async function ComenziPage({ searchParams }: PageProps) {
                 </td>
               </tr>
             ) : (
-              groups.flatMap((group) => {
-                const dateSpan = group.rows.reduce((sum, row) => sum + mirrorsOf(row, layout).length, 0);
-                let dateShown = false;
-                return group.rows.flatMap((row) => {
-                  const mirrors = mirrorsOf(row, layout);
-                  const method = mirrors.some((mirror) => mirror.known)
-                    ? orderBoardMethod(mirrors.flatMap((mirror) => mirror.features))
-                    : "—";
-                  return mirrors.map((mirror, index) => {
-                    const showDate = !dateShown;
-                    if (showDate) {
-                      dateShown = true;
-                    }
-                    return (
-                      <tr key={`${row.id}-${mirror.key}`}>
-                        {showDate ? (
-                          <td
-                            rowSpan={dateSpan}
-                            className="bg-white px-3 py-2 align-top text-[11px] whitespace-nowrap text-[#6b7280]"
-                          >
-                            {group.label}
-                          </td>
-                        ) : null}
-                        {index === 0 ? (
-                          <td rowSpan={mirrors.length} className="bg-[#6d4bd4] px-2 py-2 align-top whitespace-nowrap text-white">
-                            <OrderMirrorsWindow
-                              orderId={row.id}
-                              number={row.number}
-                              customerName={row.customerName}
-                              mirrors={mirrors.map((mirror) => ({
-                                key: mirror.key,
-                                code: mirror.code,
-                                name: mirror.name,
-                                detail: `${sizeLabel(mirror.width)} × ${sizeLabel(mirror.height)} mm · ${MIRROR_STATUS_LABEL[mirror.status]}`,
-                                price: formatMdl(mirror.price),
-                                href: mirror.href,
-                              }))}
-                            />
-                          </td>
-                        ) : null}
-                        {index === 0 ? (
-                          <td rowSpan={mirrors.length} className="bg-[#6d4bd4] px-2 py-2 align-top">
-                            <OrderStatusSelect orderId={row.id} status={row.status} />
-                          </td>
-                        ) : null}
-                        {index === 0 ? (
-                          <td rowSpan={mirrors.length} className="bg-[#6d4bd4] px-2 py-2 align-top text-white">
-                            <div>{row.customerName}</div>
-                            <div className="text-[10px] text-white/80">{row.customerPhone}</div>
-                            <Link
-                              href={`/admin/comenzi/${row.id}#oglinda-noua`}
-                              className="text-[10px] text-white/80 underline-offset-2 hover:underline"
-                            >
-                              Adaugă oglindă
-                            </Link>
-                          </td>
-                        ) : null}
-                        <td className="border-t-2 border-l-4 border-[#f4b000] bg-[#f4f0ff] px-2 py-2 pl-3 text-[#31245f]">
-                          <div className="flex items-start gap-2">
-                            <MirrorConclusion
-                              data={{
-                                orderId: row.id,
-                                mirrorKey: mirror.key,
-                                code: mirror.code,
-                                name: mirror.name,
-                                photoUrl: mirror.photoUrl,
-                                rows: mirror.rows,
-                                placement: mirror.placement,
-                                width: mirror.known ? `${sizeLabel(mirror.width)} mm` : "—",
-                                height: mirror.known ? `${sizeLabel(mirror.height)} mm` : "—",
-                                glass: mirror.glass,
-                              }}
-                            />
-                            <div>
-                              <Link href={mirror.href} className="underline-offset-2 hover:underline">
-                                <div className="font-medium">{mirror.code}</div>
-                                <div>{mirror.name}</div>
-                              </Link>
-                              <div className="text-[10px] text-[#6d5cae]">{formatMdl(mirror.price)}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="border-t-2 border-[#f4b000] bg-[#f4f0ff] px-2 py-2 text-[#31245f]">
-                          {sizeLabel(mirror.height)}
-                        </td>
-                        <td className="border-t-2 border-[#f4b000] bg-[#f4f0ff] px-2 py-2 text-[#31245f]">
-                          {sizeLabel(mirror.width)}
-                        </td>
-                        <td className="border-t-2 border-[#f4b000] bg-[#f4f0ff] px-2 py-2">
-                          <MirrorStatusSelect orderId={row.id} mirrorKey={mirror.key} status={mirror.status} />
-                        </td>
-                        {index === 0 ? (
-                          <td rowSpan={mirrors.length} className="bg-[#6d4bd4] px-2 py-2 align-top whitespace-nowrap text-white">
-                            {method}
-                          </td>
-                        ) : null}
-                        {index === 0 ? (
-                          <td rowSpan={mirrors.length} className="max-w-48 bg-[#6d4bd4] px-2 py-2 align-top text-white/90">
-                            {orderBoardComment(row.statusEvents.map((event) => event.note))}
-                          </td>
-                        ) : null}
-                        <td className="border-t-2 border-[#f4b000] bg-[#f4f0ff] px-2 py-2">
-                          <div className="flex items-center gap-1">
-                            <Link
-                              href={`/admin/comenzi/${row.id}/oglinzi/${mirror.key}`}
-                              aria-label={`Editează ${mirror.name}`}
-                              className="inline-flex size-6 items-center justify-center rounded bg-[#f4b000] text-[#3b2a00]"
-                            >
-                              <Pencil className="size-3.5" />
-                            </Link>
-                            {index === 0 ? (
-                              <DeleteOrderButton orderId={row.id} number={row.number} appearance="icon" />
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  });
-                });
+              result.rows.flatMap((row) => {
+                const mirrors = mirrorsOf(row, layout);
+                const windowMirrors = mirrors.map((mirror) => ({
+                  key: mirror.key,
+                  code: mirror.code,
+                  name: mirror.name,
+                  detail: `${sizeLabel(mirror.width)} × ${sizeLabel(mirror.height)} mm · ${MIRROR_STATUS_LABEL[mirror.status]}`,
+                  price: formatMdl(mirror.price),
+                  href: mirror.href,
+                }));
+                const orderRow = (
+                  <tr key={row.id} className="bg-[#734ba9] font-semibold text-white">
+                    <td className="px-2 py-2 whitespace-nowrap">{dayLabel(row.placedAt)}</td>
+                    <td className="px-2 py-2 whitespace-nowrap">{row.number}</td>
+                    <td className="px-2 py-2">Comandă (poziții: {mirrors.length})</td>
+                    <td className="px-2 py-2">—</td>
+                    <td className="px-2 py-2">—</td>
+                    <td className="px-2 py-2">
+                      <OrderStatusSelect orderId={row.id} status={row.status} tone="row" />
+                    </td>
+                    <td className="px-2 py-2">—</td>
+                    <td className="px-2 py-2 whitespace-pre-line">
+                      {row.customerName}
+                      {row.customerPhone ? ` /\n${row.customerPhone}` : ""}
+                    </td>
+                    <td className="px-2 py-2 whitespace-pre-line">{row.deliveryAddress || "—"}</td>
+                    <td className="max-w-40 px-2 py-2">{row.comment || "—"}</td>
+                    <td className="px-2 py-2">
+                      <div className="flex items-center gap-1">
+                        <OrderMirrorsWindow
+                          orderId={row.id}
+                          number={row.number}
+                          customerName={row.customerName}
+                          mirrors={windowMirrors}
+                          trigger="plus"
+                        />
+                        <Link
+                          href={`/admin/comenzi/${row.id}`}
+                          aria-label={`Editează ${row.number}`}
+                          className="inline-flex size-7 items-center justify-center rounded bg-[#0088cc] text-white"
+                        >
+                          <Pencil className="size-3.5" />
+                        </Link>
+                        <DeleteOrderButton orderId={row.id} number={row.number} appearance="icon" />
+                      </div>
+                    </td>
+                  </tr>
+                );
+                const itemRows = mirrors.map((mirror, index) => (
+                  <tr
+                    key={`${row.id}-${mirror.key}`}
+                    className={index % 2 === 0 ? "border-b border-[#eee] bg-white" : "border-b border-[#eee] bg-[#f7f7f7]"}
+                  >
+                    <td className="px-2 py-2 whitespace-nowrap text-[#555]">
+                      {remainingLabel(row.placedAt, row.productionDays)}
+                    </td>
+                    <td className="px-2 py-2 whitespace-nowrap">{mirror.code}</td>
+                    <td className="px-2 py-2">{mirror.name}</td>
+                    <td className="px-2 py-2 font-semibold">{sizeLabel(mirror.height)}</td>
+                    <td className="px-2 py-2 font-semibold">{sizeLabel(mirror.width)}</td>
+                    <td className="px-2 py-2">
+                      <MirrorStatusSelect
+                        orderId={row.id}
+                        mirrorKey={mirror.key}
+                        status={mirror.status}
+                        tone="sheet"
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      {mirror.editable ? (
+                        <LineCollectorSelect orderId={row.id} lineId={mirror.key} collector={mirror.collector} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-2 py-2">
+                      {mirror.editable ? (
+                        <LineCounterpartySelect
+                          orderId={row.id}
+                          lineId={mirror.key}
+                          selected={mirror.counterparties}
+                        />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-2 py-2 font-semibold">{handoverLabel(mirror.handover)}</td>
+                    <td className="max-w-40 px-2 py-2">{mirror.comment || "—"}</td>
+                    <td className="px-2 py-2">
+                      <div className="flex items-center gap-1">
+                        <Link
+                          href={mirror.href}
+                          aria-label={`Deschide ${mirror.name}`}
+                          className="inline-flex size-7 items-center justify-center rounded bg-[#ed9c28] text-white"
+                        >
+                          <Plus className="size-3.5" />
+                        </Link>
+                        <MirrorConclusion
+                          data={{
+                            orderId: row.id,
+                            mirrorKey: mirror.key,
+                            code: mirror.code,
+                            name: mirror.name,
+                            photoUrl: mirror.photoUrl,
+                            rows: mirror.rows,
+                            placement: mirror.placement,
+                            width: `${sizeLabel(mirror.width)} mm`,
+                            height: `${sizeLabel(mirror.height)} mm`,
+                            glass: mirror.glass,
+                          }}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ));
+                return [orderRow, ...itemRows];
               })
             )}
           </tbody>
@@ -379,6 +434,7 @@ export default async function ComenziPage({ searchParams }: PageProps) {
           ) : null}
         </div>
       </div>
+    </div>
     </div>
   );
 }

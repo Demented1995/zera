@@ -8,11 +8,56 @@ export const ORDER_FORM_NOTE =
   "Nu este nevoie de cont sau parolă. Modelul, configurația și prețul se preiau automat.";
 
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
-  NEW: "Nouă",
-  CLOSED_SUCCESS: "Închisă cu succes",
-  FAKE: "Fake",
+  WAITING: "În așteptare",
+  NEW: "Activ",
+  SUCCESS_BALANCE: "Realizat / rest de plată",
+  CLOSED_SUCCESS: "Realizat cu succes",
+  REFUSED: "Refuz",
+  FAKE: "Dublură / Fake",
   BRAK: "Brak",
 };
+
+/** A staff order created before any mirror is attached. It is not a catalog product. */
+export const MANUAL_ORDER_CODE = "MANUAL";
+export const MANUAL_ORDER_NAME = "Fără oglindă";
+
+export const CUSTOMER_KIND_LABEL = {
+  INDIVIDUAL: "Persoană fizică",
+  COMPANY: "Persoană juridică",
+} as const;
+
+export const PAYMENT_METHODS = [
+  { id: "cash_p", label: "Numerar PARTNERS" },
+  { id: "card_p", label: "Card PARTNERS" },
+  { id: "mia_p", label: "MIA — PARTNERS" },
+  { id: "transfer_p", label: "Transfer bancar PARTNERS" },
+  { id: "cash_f", label: "Numerar FABRIC" },
+  { id: "card_f", label: "Card FABRIC" },
+  { id: "mia_f", label: "MIA — FABRIC" },
+  { id: "transfer_f", label: "Transfer bancar FABRIC" },
+  { id: "cash", label: "Numerar" },
+  { id: "card", label: "Card E" },
+  { id: "mia", label: "MIA C" },
+  { id: "defect", label: "Refacere / Brak" },
+] as const;
+
+export const LEAD_SOURCES = [
+  { id: "facebook", label: "Facebook" },
+  { id: "instagram", label: "Instagram" },
+  { id: "google", label: "Google" },
+  { id: "website", label: "Website" },
+  { id: "recommendation", label: "Recomandare" },
+  { id: "repeat", label: "Comandă repetată" },
+  { id: "partner", label: "Partener" },
+] as const;
+
+export function paymentMethodLabel(id: string): string {
+  return PAYMENT_METHODS.find((item) => item.id === id)?.label ?? "";
+}
+
+export function leadSourceLabel(id: string): string {
+  return LEAD_SOURCES.find((item) => item.id === id)?.label ?? "";
+}
 
 export const ORDER_STATUSES = Object.keys(ORDER_STATUS_LABEL) as OrderStatus[];
 
@@ -20,6 +65,9 @@ export const MIRROR_STATUS_LABEL: Record<MirrorStatus, string> = {
   WAITING: "În așteptare",
   TO_START: "De dat în lucru",
   ORDERED: "Oglindă comandată",
+  PREPARATION: "Pregătire pânză / materiale",
+  SPEC_SENT: "Specificație trimisă",
+  ASSEMBLY_QUEUE: "În coadă la asamblare",
   SENT_TO_SANDBLAST: "Oglindă trimisă la sablare",
   ASSEMBLED: "Gata asamblată",
   CLOSED_SUCCESS: "Închisă cu succes",
@@ -128,7 +176,7 @@ export function orderBalance(retailPrice: number, advanceAmount: number): number
   return Math.round((retailPrice - advanceAmount) * 100) / 100;
 }
 
-/** Mirror inside an order: CMD-2026-0013/1, /2, /3. */
+/** Mirror inside an order: ZR-01/1, ZR-01/2, ZR-01/3. */
 export function mirrorCode(orderNumber: string, index: number): string {
   return `${orderNumber}/${index}`;
 }
