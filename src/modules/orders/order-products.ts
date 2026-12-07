@@ -3,7 +3,7 @@
  * Hollywood, accesorii). Prețurile sunt cele introduse de operator, nu un
  * catalog. Sumele nu se înmulțesc cu cantitatea: cantitatea e informativă.
  */
-import type { MirrorStatus } from "@/generated/prisma/client";
+import type { MirrorStatus } from "@prisma/client";
 
 import { MIRROR_STATUSES } from "@/modules/orders/public";
 

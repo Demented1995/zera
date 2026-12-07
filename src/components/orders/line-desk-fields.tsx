@@ -60,9 +60,10 @@ export function LineCounterpartySelect({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pending, startTransition] = useTransition();
-  const labels = values
-    .map((id) => ORDER_COUNTERPARTIES.find((item) => item.id === id)?.label)
-    .filter((label): label is string => Boolean(label));
+  const labels = values.flatMap((id) => {
+    const label = ORDER_COUNTERPARTIES.find((item) => item.id === id)?.label;
+    return label ? [label] : [];
+  });
 
   useEffect(() => {
     if (!open) {

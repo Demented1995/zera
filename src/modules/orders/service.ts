@@ -441,7 +441,7 @@ export async function linkOrderCustomer(input: {
 }
 
 function productionSpec(draft: ProductDraft): Prisma.InputJsonObject {
-  const spec: Prisma.InputJsonObject = {};
+  const spec: Record<string, string> = {};
   for (const [key, value] of Object.entries(draft.spec)) spec[key] = value;
   if (draft.customName) spec.custom_name = draft.customName;
   return spec;
@@ -455,7 +455,7 @@ export async function updateStaffOrderWindow(
 ): Promise<OrderMutation> {
   const order = await prisma.customerOrder.findUnique({
     where: { id: orderId },
-    select: { id: true, number: true, status: true, currency: true },
+    select: { id: true, number: true, status: true },
   });
   if (!order) return { ok: false, message: "Comanda nu a fost găsită." };
 
@@ -503,7 +503,7 @@ export async function updateStaffOrderWindow(
     id: order.id,
     number: order.number,
     retailPrice: input.total,
-    currency: order.currency,
+    currency: "MDL",
   };
 }
 
